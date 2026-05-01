@@ -3,14 +3,14 @@ description: "Experimental fork of libopus"
 third_party {
   license_type: BY_EXCEPTION_ONLY
   last_upgrade_date {
-    year: 2025
-    month: 12
-    day: 11
+    year: 2026
+    month: 5
+    day: 1
   }
   identifier {
     type: "Git"
     value: "https://gitlab.xiph.org/xiph/opus.git"
-    version: "592aa87771b8878feb08417ae1e8902dc8c25388"
+    version: "f8f99516092f4311a9b0784f190ff982df8eb2e6"
     primary_source: true
   }
 }
