@@ -17,13 +17,16 @@ fi
 configure_path="$2"
 config="random_config.txt"
 
-case `seq 3 | shuf -n1` in
+case `seq 4 | shuf -n1` in
 1)
 approx=--enable-float-approx
 math=-ffast-math
 ;;
 2)
 approx=--enable-float-approx
+;;
+3)
+approx=--disable-float-approx
 ;;
 *)
 approx=
@@ -52,13 +55,13 @@ lib=`echo -e "\n--disable-static\n--disable-shared" | shuf -n1`
 arithmetic=`echo -e "\n--enable-deep-plc\n--enable-dred\n--enable-osce\n--enable-dred --enable-osce\n--enable-fixed-point\n--enable-fixed-point --enable-fixed-point-debug\n--enable-fixed-point --disable-float-api\n--enable-fixed-point --enable-fixed-point-debug --disable-float-api" | shuf -n1`
 
 custom=`echo -e "\n--enable-custom-modes\n--enable-opus-custom-api" | shuf -n1`
-res=`echo -e "--enable-fixed-res24\n--enable-fixed-res24 --enable-qext\n" | shuf -n1`
+res=`echo -e "--disable-fixed-res24\n--enable-qext\n" | shuf -n1`
 
 asm=`echo -e "\n--disable-asm\n--disable-rtcd\n--disable-intrinsics" | shuf -n1`
 #asm=`echo -e "\n--disable-asm\n--disable-intrinsics" | shuf -n1`
 
 assert=`echo -e "\n--enable-assertions" | shuf -n1`
-harden=`echo -e "\n--enable-hardening" | shuf -n1`
+harden=`echo -e "\n--enable-hardening\n--disable-hardening" | shuf -n1`
 fuzz=`echo -e "\n--enable-fuzzing" | shuf -n1`
 checkasm=`echo -e "\n--enable-check-asm" | shuf -n1`
 rfc8251=`echo -e "\n--disable-rfc8251" | shuf -n1`

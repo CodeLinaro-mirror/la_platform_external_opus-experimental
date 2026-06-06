@@ -125,7 +125,7 @@ void print_usage( char* argv[] )
         "<bits per second>  [options] <input> <output>\n", argv[0]);
     fprintf(stderr, "       %s -d <sampling rate (Hz)> <channels (1/2)> "
         "[options] <input> <output>\n\n", argv[0]);
-    fprintf(stderr, "application: voip | audio | restricted-lowdelay\n" );
+    fprintf(stderr, "application: voip | audio | restricted-lowdelay | restricted-silk | restricted-celt\n" );
     fprintf(stderr, "options:\n" );
     fprintf(stderr, "-e                   : only runs the encoder (output the bit-stream)\n" );
     fprintf(stderr, "-d                   : only runs the decoder (reads the bit-stream as input)\n" );
@@ -146,6 +146,10 @@ void print_usage( char* argv[] )
 #endif
     fprintf(stderr, "-lossfile <file>     : simulate packet loss, reading loss from file\n" );
     fprintf(stderr, "-dred <frames>       : add Deep REDundancy (in units of 10-ms frames)\n" );
+    fprintf(stderr, "-enc_loss            : Apply loss on the encoder side (store empty packets)\n" );
+#ifdef ENABLE_OSCE_BWE
+    fprintf(stderr, "-enable_osce_bwe     : enable OSCE bandwidth extension for wideband signals (48 kHz sampling rate only), raises dec_complexity to 4\n");
+#endif
 #ifdef ENABLE_QEXT
     fprintf(stderr, "-qext                : enable QEXT\n" );
 #endif
@@ -212,6 +216,29 @@ static const int silk16_test[][4] = {
       {MODE_SILK_ONLY, OPUS_BANDWIDTH_WIDEBAND, 480,   2}
 };
 
+static const int silk_bw_switch_test[][4] = {
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_WIDEBAND,       960, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_NARROWBAND,     960, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_MEDIUMBAND,     960, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND,  960, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_FULLBAND,       960, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_WIDEBAND,       960, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_NARROWBAND,     960, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_MEDIUMBAND,     960, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND,  960, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_FULLBAND,       960, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_WIDEBAND,       480, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_NARROWBAND,     480, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_MEDIUMBAND,     480, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND,  480, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_FULLBAND,       480, 1},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_WIDEBAND,       480, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_NARROWBAND,     480, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_MEDIUMBAND,     480, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND,  480, 2},
+    {MODE_SILK_ONLY, OPUS_BANDWIDTH_FULLBAND,       480, 2}
+};
+
 static const int hybrid24_test[][4] = {
       {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND, 960, 1},
       {MODE_SILK_ONLY, OPUS_BANDWIDTH_SUPERWIDEBAND, 480, 1},
@@ -270,10 +297,10 @@ static const int celt_test[][4] = {
 };
 
 static const int celt_hq_test[][4] = {
-      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      960, 2},
-      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      480, 2},
-      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      240, 2},
       {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      120, 2},
+      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      240, 2},
+      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      480, 2},
+      {MODE_CELT_ONLY, OPUS_BANDWIDTH_FULLBAND,      960, 2},
 };
 
 #if 0 /* This is a hack that replaces the normal encoder/decoder with the multistream version */
@@ -435,12 +462,16 @@ int main(int argc, char *argv[])
     FILE *packet_loss_file=NULL;
     int dred_duration=0;
     int ignore_extensions=0;
+    int encoder_loss=0;
 #ifdef ENABLE_QEXT
     int enable_qext=0;
 #endif
 #ifdef ENABLE_OSCE_TRAINING_DATA
     int silk_random_switching = 0;
     int silk_frame_counter = 0;
+#endif
+#if defined(ENABLE_OSCE) && defined(ENABLE_OSCE_BWE)
+    int enable_osce_bwe = 0;
 #endif
 #ifdef USE_WEIGHTS_FILE
     int blob_len;
@@ -480,6 +511,10 @@ int main(int argc, char *argv[])
           application = OPUS_APPLICATION_VOIP;
        else if (strcmp(argv[args], "restricted-lowdelay")==0)
           application = OPUS_APPLICATION_RESTRICTED_LOWDELAY;
+       else if (strcmp(argv[args], "restricted-silk")==0)
+          application = OPUS_APPLICATION_RESTRICTED_SILK;
+       else if (strcmp(argv[args], "restricted-celt")==0)
+          application = OPUS_APPLICATION_RESTRICTED_CELT;
        else if (strcmp(argv[args], "audio")!=0) {
           fprintf(stderr, "unknown application: %s\n", argv[args]);
           print_usage(argv);
@@ -644,6 +679,10 @@ int main(int argc, char *argv[])
         } else if( strcmp( argv[ args ], "-dred" ) == 0 ) {
             dred_duration = atoi( argv[ args + 1 ] );
             args += 2;
+        } else if( strcmp( argv[ args ], "-enc_loss") == 0 ) {
+            check_encoder_option(decode_only, "-enc_loss");
+            encoder_loss = 1;
+            args++;
         } else if( strcmp( argv[ args ], "-sweep" ) == 0 ) {
             check_encoder_option(decode_only, "-sweep");
             sweep_bps = atoi( argv[ args + 1 ] );
@@ -674,6 +713,11 @@ int main(int argc, char *argv[])
             check_encoder_option(decode_only, "-silk16k_test");
             mode_list = silk16_test;
             nb_modes_in_list = 8;
+            args++;
+        } else if( strcmp( argv[ args ], "-silk_bw_switch_test" ) == 0 ) {
+            check_encoder_option(decode_only, "-silk_bw_switch_test");
+            mode_list = silk_bw_switch_test;
+            nb_modes_in_list = 20;
             args++;
         } else if( strcmp( argv[ args ], "-hybrid24k_test" ) == 0 ) {
             check_encoder_option(decode_only, "-hybrid24k_test");
@@ -711,6 +755,11 @@ int main(int argc, char *argv[])
             printf("switching encoding parameters every %dth frame\n", silk_random_switching);
             args += 2;
 #endif
+#if defined(ENABLE_OSCE) && defined(ENABLE_OSCE_BWE)
+        } else if( strcmp( argv[ args ], "-enable_osce_bwe" ) == 0 ) {
+            enable_osce_bwe = 1;
+            args++;
+#endif
         } else {
             printf( "Error: unrecognized setting: %s\n\n", argv[ args ] );
             print_usage( argv );
@@ -738,11 +787,14 @@ int main(int argc, char *argv[])
     if (mode_list)
     {
        int size;
+       int sample_size=2;
+       if (format == FORMAT_S24_LE) sample_size=3;
+       else if (format == FORMAT_F32_LE) sample_size=4;
        fseek(fin, 0, SEEK_END);
        size = ftell(fin);
        fprintf(stderr, "File size is %d bytes\n", size);
        fseek(fin, 0, SEEK_SET);
-       mode_switch_time = size/sizeof(short)/channels/nb_modes_in_list;
+       mode_switch_time = size/sample_size/channels/nb_modes_in_list;
        fprintf(stderr, "Switching mode every %d samples\n", mode_switch_time);
     }
 
@@ -795,6 +847,12 @@ int main(int argc, char *argv[])
           fprintf(stderr, "Cannot create decoder: %s\n", opus_strerror(err));
           goto failure;
        }
+#ifdef ENABLE_OSCE_BWE
+       if (enable_osce_bwe) {
+            opus_decoder_ctl(dec, OPUS_SET_OSCE_BWE(1));
+            if (dec_complexity < 4) {dec_complexity = 4;}
+       }
+#endif
        opus_decoder_ctl(dec, OPUS_SET_COMPLEXITY(dec_complexity));
        opus_decoder_ctl(dec, OPUS_SET_IGNORE_EXTENSIONS(ignore_extensions));
     }
@@ -930,7 +988,7 @@ int main(int argc, char *argv[])
                 opus_encoder_ctl(enc, OPUS_SET_BANDWIDTH(mode_list[curr_mode][1]));
                 opus_encoder_ctl(enc, OPUS_SET_FORCE_MODE(mode_list[curr_mode][0]));
                 opus_encoder_ctl(enc, OPUS_SET_FORCE_CHANNELS(mode_list[curr_mode][3]));
-                frame_size = mode_list[curr_mode][2];
+                frame_size = mode_list[curr_mode][2]*sampling_rate/48000;
             }
 #ifdef ENABLE_OSCE_TRAINING_DATA
             if (silk_random_switching)
@@ -1021,9 +1079,26 @@ int main(int argc, char *argv[])
            len = new_len;
         }
 #endif
+        if (encode_only && !encoder_loss) {
+            lost = 0;
+        } else if (packet_loss_file != NULL) {
+            if ( fscanf(packet_loss_file, "%d", &lost) != 1) {
+                lost = 0;
+            }
+#ifdef ENABLE_LOSSGEN
+        } else if (lossgen_perc >= 0) {
+            lost = sample_loss(&lossgen, lossgen_perc*.01f);
+#endif
+        } else {
+            lost = (packet_loss_perc>0) && (rand()%100 < packet_loss_perc);
+        }
         if (encode_only)
         {
             unsigned char int_field[4];
+            if (lost) {
+               enc_final_range = 0;
+               len = 0;
+            }
             int_to_char(len, int_field);
             if (fwrite(int_field, 1, 4, fout) != 4) {
                fprintf(stderr, "Error writing.\n");
@@ -1044,17 +1119,6 @@ int main(int argc, char *argv[])
             int run_decoder;
             int dred_input=0;
             int dred_end=0;
-            if (packet_loss_file != NULL) {
-                if ( fscanf(packet_loss_file, "%d", &lost) != 1) {
-                    lost = 0;
-                }
-#ifdef ENABLE_LOSSGEN
-            } else if (lossgen_perc >= 0) {
-               lost = sample_loss(&lossgen, lossgen_perc*.01f);
-#endif
-            } else {
-              lost = (packet_loss_perc>0) && (rand()%100 < packet_loss_perc);
-            }
             if (len == 0) lost = 1;
             if (lost)
             {
@@ -1102,9 +1166,10 @@ int main(int argc, char *argv[])
                           for(i=0;i<(output_samples-skip)*channels;i++)
                           {
                              opus_int32 s;
-                             s=(out[i+(skip*channels)]+128)>>8;
-                             if (s > 32767) s = 32767;
-                             if (s < -32767) s = -32767;
+                             s=out[i+(skip*channels)];
+                             if (s > 0x007fff00) s = 0x007fff00;
+                             if (s < -0x007fff00) s = -0x007fff00;
+                             s=(s+128)>>8;
                              fbytes[2*i]=s&0xFF;
                              fbytes[2*i+1]=(s>>8)&0xFF;
                           }
@@ -1113,8 +1178,8 @@ int main(int argc, char *argv[])
                           {
                              opus_int32 s;
                              s=out[i+(skip*channels)];
-                             if (s > 8388607) s = 8388607;
-                             if (s < -8388607) s = -8388607;
+                             if (s > 0x007fffff) s = 0x007fffff;
+                             if (s < -0x007fffff) s = -0x007fffff;
                              fbytes[3*i]=s&0xFF;
                              fbytes[3*i+1]=(s>>8)&0xFF;
                              fbytes[3*i+2]=(s>>16)&0xFF;

@@ -97,7 +97,7 @@ static OPUS_INLINE opus_val32 celt_maxabs16(const opus_val16 *x, int len)
 }
 #endif
 
-#ifdef ENABLE_RES24
+#if defined(ENABLE_RES24) && defined(FIXED_POINT)
 static OPUS_INLINE opus_res celt_maxabs_res(const opus_res *x, int len)
 {
    int i;
@@ -349,6 +349,10 @@ static OPUS_INLINE float celt_exp2(float x)
 
 #define celt_exp2_db celt_exp2
 #define celt_log2_db celt_log2
+
+#define celt_sin(x) celt_cos_norm2((0.5f*PI) * (x) - 1.0f)
+#define celt_log(x) (celt_log2(x) * 0.6931471805599453f)
+#define celt_exp(x) (celt_exp2((x) * 1.4426950408889634f))
 
 #endif
 

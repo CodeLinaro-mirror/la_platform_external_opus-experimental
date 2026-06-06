@@ -40,8 +40,35 @@
 #include "pitch.h"
 #include "SigProc_FIX.h"
 
-#if defined(MIPSr1_ASM)
-#include "mips/vq_mipsr1.h"
+#if defined(FIXED_POINT)
+void norm_scaleup(celt_norm *X, int N, int shift) {
+   int i;
+   celt_assert(shift >= 0);
+   if (shift <= 0) return;
+   for (i=0;i<N;i++) X[i] = SHL32(X[i], shift);
+}
+
+void norm_scaledown(celt_norm *X, int N, int shift) {
+   int i;
+   celt_assert(shift >= 0);
+   if (shift <= 0) return;
+   for (i=0;i<N;i++) X[i] = PSHR32(X[i], shift);
+}
+
+opus_val32 celt_inner_prod_norm(const celt_norm *x, const celt_norm *y, int len, int arch) {
+   int i;
+   opus_val32 sum = 0;
+   (void)arch;
+   for (i=0;i<len;i++) sum += x[i]*y[i];
+   return sum;
+}
+opus_val32 celt_inner_prod_norm_shift(const celt_norm *x, const celt_norm *y, int len, int arch) {
+   int i;
+   opus_val64 sum = 0;
+   (void)arch;
+   for (i=0;i<len;i++) sum += x[i]*(opus_val64)y[i];
+   return sum>>2*(NORM_SHIFT-14);
+}
 #endif
 
 #if defined(FIXED_POINT)
@@ -385,7 +412,7 @@ static opus_val32 op_pvq_search_N2(const celt_norm *X, int *iy, int *up_iy, int 
    opus_val32 rcp_sum;
    int offset;
    sum = ABS32(X[0]) + ABS32(X[1]);
-   if (sum == 0) {
+   if (sum < EPSILON) {
       iy[0] = K;
       up_iy[0] = up*K;
       iy[1]=up_iy[1]=0;
@@ -449,6 +476,7 @@ static int op_pvq_refine(const opus_val32 *Xn, int *iy, int *iy0, int K, int up,
    }
    for (i=0;i<N;i++) iysum += iy[i];
    if (abs(iysum - K) > 32) {
+      RESTORE_STACK;
       return 1;
    }
    dir = iysum < K ? 1 : -1;
@@ -465,6 +493,7 @@ static int op_pvq_refine(const opus_val32 *Xn, int *iy, int *iy0, int K, int up,
       rounding[roundpos] -= SHL32(dir, 15);
       iysum+=dir;
    }
+   RESTORE_STACK;
    return 0;
 }
 
@@ -478,7 +507,7 @@ static opus_val32 op_pvq_search_extra(const celt_norm *X, int *iy, int *up_iy, i
    SAVE_STACK;
    for (i=0;i<N;i++) sum += ABS32(X[i]);
    ALLOC(Xn, N, opus_val32);
-   if (sum == 0)
+   if (sum < EPSILON)
       failed = 1;
    else {
 #ifdef FIXED_POINT
@@ -510,6 +539,7 @@ static opus_val32 op_pvq_search_extra(const celt_norm *X, int *iy, int *up_iy, i
       }
       refine[i] = up_iy[i]-up*iy[i];
    }
+   RESTORE_STACK;
 #ifdef FIXED_POINT
    return (yy + (1<<2*shift>>1))>>2*shift;
 #else
@@ -852,6 +882,7 @@ unsigned cubic_unquant(celt_norm *X, int N, int res, int B, ec_dec *dec, opus_va
    if (B!=1) K=IMAX(1, K-1);
    if (K==1) {
       OPUS_CLEAR(X, N);
+      RESTORE_STACK;
       return 0;
    }
    face = ec_dec_uint(dec, N);

@@ -43,10 +43,6 @@
 #include "quant_bands.h"
 #include "pitch.h"
 
-#ifndef M_PI
-#define M_PI 3.141592653
-#endif
-
 int hysteresis_decision(opus_val16 val, const opus_val16 *thresholds, const opus_val16 *hysteresis, int N, int prev)
 {
    int i;
@@ -848,7 +844,7 @@ static void compute_theta(struct band_ctx *ctx, struct split_ctx *sctx,
       if (*ext_b >= 2*N<<BITRES && ctx->ext_total_bits-ec_tell_frac(ctx->ext_ec)-1 > 2<<BITRES) {
          int extra_bits;
          int ext_tell = ec_tell_frac(ctx->ext_ec);
-         extra_bits = IMIN(12, IMAX(2, celt_sudiv(*ext_b, (2*N-1)<<BITRES)));
+         extra_bits = IMIN(14, IMAX(2, celt_sudiv(*ext_b, (2*N-1)<<BITRES)));
          if (encode) {
             itheta_q30 = itheta_q30 - (itheta<<16);
             itheta_q30 = (itheta_q30*(opus_int64)qn*((1<<extra_bits)-1)+(1<<29))>>30;
@@ -1092,7 +1088,7 @@ static unsigned quant_partition(struct band_ctx *ctx, celt_norm *X,
          extra_bits = (ext_remaining_bits-(N<<BITRES))/(N-1)>>BITRES;
          extra_bits = IMAX(extra_bits-1, 0);
       }
-      extra_bits = IMIN(12, extra_bits);
+      extra_bits = IMIN(14, extra_bits);
 #endif
       /* This is the basic no-split case */
       q = bits2pulses(m, i, LM, b);
@@ -1381,6 +1377,11 @@ static unsigned quant_band(struct band_ctx *ctx, celt_norm *X,
    return cm;
 }
 
+#ifdef FIXED_POINT
+#define MIN_STEREO_ENERGY 2
+#else
+#define MIN_STEREO_ENERGY 1e-10f
+#endif
 
 /* This function is responsible for encoding and decoding a band for the stereo case. */
 static unsigned quant_band_stereo(struct band_ctx *ctx, celt_norm *X, celt_norm *Y,
@@ -1412,6 +1413,12 @@ static unsigned quant_band_stereo(struct band_ctx *ctx, celt_norm *X, celt_norm 
 
    orig_fill = fill;
 
+   if (encode) {
+      if (ctx->bandE[ctx->i] < MIN_STEREO_ENERGY || ctx->bandE[ctx->m->nbEBands+ctx->i] < MIN_STEREO_ENERGY) {
+         if (ctx->bandE[ctx->i] > ctx->bandE[ctx->m->nbEBands+ctx->i]) OPUS_COPY(Y, X, N);
+         else OPUS_COPY(X, Y, N);
+      }
+   }
    compute_theta(ctx, &sctx, X, Y, N, &b, B, B, LM, 1, &fill ARG_QEXT(&ext_b));
    inv = sctx.inv;
    imid = sctx.imid;
@@ -1433,8 +1440,8 @@ static unsigned quant_band_stereo(struct band_ctx *ctx, celt_norm *X, celt_norm 
 # ifdef ENABLE_QEXT
    (void)imid;
    (void)iside;
-   mid = cos(.5*M_PI*sctx.itheta_q30*(1.f/(1<<30)));
-   side = sin(.5*M_PI*sctx.itheta_q30*(1.f/(1<<30)));
+   mid = celt_cos_norm2(sctx.itheta_q30*(1.f/(1<<30)));
+   side = celt_cos_norm2(1.f-sctx.itheta_q30*(1.f/(1<<30)));
 # else
    mid = (1.f/32768)*imid;
    side = (1.f/32768)*iside;
@@ -1599,6 +1606,7 @@ void quant_all_bands(int encode, const CELTMode *m, int start, int end,
    VARDECL(celt_norm, X_save2);
    VARDECL(celt_norm, Y_save2);
    VARDECL(celt_norm, norm_save2);
+   VARDECL(unsigned char, bytes_save);
    int resynth_alloc;
    celt_norm *lowband_scratch;
    int B;
@@ -1618,6 +1626,7 @@ void quant_all_bands(int encode, const CELTMode *m, int start, int end,
    int ext_b;
    opus_int32 ext_balance=0;
    opus_int32 ext_tell=0;
+   VARDECL(unsigned char, ext_bytes_save);
 #endif
    SAVE_STACK;
 
@@ -1664,8 +1673,11 @@ void quant_all_bands(int encode, const CELTMode *m, int start, int end,
    ctx.ext_ec = ext_ec;
    ctx.ext_total_bits = ext_total_bits;
    ctx.extra_bands = end == NB_QEXT_BANDS || end == 2;
-   if (ctx.extra_bands) theta_rdo = 0;
+   if (ctx.extra_bands || ext_total_bits!=0) theta_rdo = 0;
+   ALLOC(ext_bytes_save, theta_rdo ? QEXT_PACKET_SIZE_CAP : ALLOC_NONE, unsigned char);
 #endif
+   ALLOC(bytes_save, theta_rdo ? 1275 : ALLOC_NONE, unsigned char);
+
    /* Avoid injecting noise in the first band on transients. */
    ctx.avoid_split_noise = B > 1;
    for (i=start;i<end;i++)
@@ -1801,12 +1813,10 @@ void quant_all_bands(int encode, const CELTMode *m, int start, int end,
                unsigned cm, cm2;
                int nstart_bytes, nend_bytes, save_bytes;
                unsigned char *bytes_buf;
-               unsigned char bytes_save[1275];
 #ifdef ENABLE_QEXT
                ec_ctx ext_ec_save, ext_ec_save2;
                unsigned char *ext_bytes_buf;
                int ext_nstart_bytes, ext_nend_bytes, ext_save_bytes;
-               unsigned char ext_bytes_save[QEXT_PACKET_SIZE_CAP];
 #endif
                opus_val16 w[2];
                compute_channel_weights(bandE[i], bandE[i+m->nbEBands], w);
@@ -1910,4 +1920,3 @@ void quant_all_bands(int encode, const CELTMode *m, int start, int end,
 
    RESTORE_STACK;
 }
-
